@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>土地情報サーチ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    #map { height: 320px; border-radius: 12px; }
+    .card-hover { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+    .card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.10); }
+    .fade-in { animation: fadeIn 0.4s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+    .spinner { border: 3px solid #e5e7eb; border-top-color: #2563eb; border-radius: 50%; width: 28px; height: 28px; animation: spin 0.7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
+  </style>
+</head>
+<body class="bg-slate-50 min-h-screen font-sans" style="font-family: 'Hiragino Sans', 'Yu Gothic', sans-serif;">
+
+  <!-- ヘッダー -->
+  <header class="bg-blue-700 text-white shadow-lg">
+    <div class="max-w-3xl mx-auto px-4 py-4 flex items-center gap-3">
+      <div class="bg-white bg-opacity-20 rounded-xl p-2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-lg font-bold leading-tight">土地情報サーチ</h1>
+        <p class="text-blue-200 text-xs">住所から土地の価格・規制情報を即座に確認</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 py-8 space-y-6">
+
+    <!-- 検索ボックス -->
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+      <label class="block text-sm font-semibold text-slate-700 mb-3">
+        住所を入力してください
+      </label>
+      <div class="flex gap-2">
+        <div class="relative flex-1">
+          <svg xmlns="http://www.w3.org/2000/svg" class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <input
+            id="addressInput"
+            type="text"
+            placeholder="例：東京都渋谷区渋谷1-1-1"
+            class="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            onkeydown="if(event.key==='Enter') search()"
+          />
+        </div>
+        <button
+          onclick="search()"
+          class="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold px-5 py-3 rounded-xl text-sm transition-colors whitespace-nowrap"
+        >
+          検索
+        </button>
+      </div>
+
+      <!-- サンプル住所 -->
+      <div class="mt-3 flex flex-wrap gap-2">
+        <span class="text-xs text-slate-400 mr-1 self-center">サンプル：</span>
+        <button onclick="fillSample('東京都渋谷区渋谷1-1-1')" class="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2">渋谷区</button>
+        <button onclick="fillSample('東京都港区六本木6-10-1')" class="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2">六本木</button>
+        <button onclick="fillSample('大阪府大阪市北区梅田1-1-1')" class="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2">梅田</button>
+        <button onclick="fillSample('愛知県名古屋市中区栄3-1-1')" class="text-xs text-blue-600 hover:text-blue-800 underline underline-offset-2">名古屋・栄</button>
+      </div>
+    </div>
+
+    <!-- ローディング -->
+    <div id="loading" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-10 flex flex-col items-center gap-4">
+      <div class="spinner"></div>
+      <p class="text-sm text-slate-500">住所情報を取得しています...</p>
+    </div>
+
+    <!-- エラー -->
+    <div id="error" class="hidden bg-red-50 border border-red-200 rounded-2xl p-5 flex items-start gap-3">
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-red-500 mt-0.5 shrink-0" viewBox="0 0 20 20" fill="currentColor">
+        <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
+      </svg>
+      <div>
+        <p class="text-sm font-semibold text-red-700">住所が見つかりませんでした</p>
+        <p class="text-xs text-red-500 mt-1">正確な住所を入力してもう一度お試しください。</p>
+      </div>
+    </div>
+
+    <!-- 結果パネル -->
+    <div id="results" class="hidden fade-in space-y-5">
+
+      <!-- 住所バナー -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 px-5 py-4 flex items-center gap-3">
+        <div class="bg-blue-100 rounded-lg p-2">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+          </svg>
+        </div>
+        <div>
+          <p class="text-xs text-slate-400">検索住所</p>
+          <p id="resultAddress" class="text-sm font-semibold text-slate-800"></p>
+        </div>
+        <div class="ml-auto">
+          <span id="zoneBadge" class="badge text-xs"></span>
+        </div>
+      </div>
+
+      <!-- 地図 -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div id="map"></div>
+      </div>
+
+      <!-- 価格情報 -->
+      <div>
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">価格情報</h2>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <p class="text-xs text-slate-400 mb-1">地価公示価格</p>
+            <p id="koujiPrice" class="text-2xl font-bold text-blue-700"></p>
+            <p class="text-xs text-slate-400 mt-1">円 / ㎡（最寄地点）</p>
+          </div>
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <p class="text-xs text-slate-400 mb-1">路線価（相続税）</p>
+            <p id="rosenPrice" class="text-2xl font-bold text-emerald-600"></p>
+            <p class="text-xs text-slate-400 mt-1">円 / ㎡（目安）</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 都市計画情報 -->
+      <div>
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">都市計画・建築規制</h2>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-2">
+
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <div class="flex items-center gap-2 mb-2">
+              <div class="bg-violet-100 rounded-lg p-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-violet-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                </svg>
+              </div>
+              <p class="text-xs font-semibold text-slate-600">用途地域</p>
+            </div>
+            <p id="youtoChiiki" class="text-base font-bold text-slate-800"></p>
+          </div>
+
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <div class="flex items-center gap-2 mb-2">
+              <div class="bg-blue-100 rounded-lg p-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z" />
+                </svg>
+              </div>
+              <p class="text-xs font-semibold text-slate-600">容積率</p>
+            </div>
+            <p id="yousekiRitsu" class="text-2xl font-bold text-blue-700"></p>
+            <p class="text-xs text-slate-400 mt-0.5">延床面積 / 敷地面積</p>
+          </div>
+
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <div class="flex items-center gap-2 mb-2">
+              <div class="bg-amber-100 rounded-lg p-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                </svg>
+              </div>
+              <p class="text-xs font-semibold text-slate-600">建蔽率</p>
+            </div>
+            <p id="kenpeiRitsu" class="text-2xl font-bold text-amber-600"></p>
+            <p class="text-xs text-slate-400 mt-0.5">建築面積 / 敷地面積</p>
+          </div>
+
+          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 card-hover">
+            <div class="flex items-center gap-2 mb-2">
+              <div class="bg-rose-100 rounded-lg p-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-rose-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7M12 3v18" />
+                </svg>
+              </div>
+              <p class="text-xs font-semibold text-slate-600">高さ制限</p>
+            </div>
+            <p id="takasaSeigen" class="text-2xl font-bold text-rose-600"></p>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- 防火・その他 -->
+      <div>
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">防火・その他規制</h2>
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 divide-y divide-slate-100">
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">防火地域</span>
+            <span id="bouka" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">日影規制</span>
+            <span id="nisshin" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">都市計画区域</span>
+            <span id="toshi" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">地価公示基準日</span>
+            <span id="kijoubi" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 災害リスク -->
+      <div>
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">災害リスク</h2>
+
+        <!-- 総合リスクカード -->
+        <div id="riskSummaryCard" class="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 mb-3 border-l-4">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <span class="text-sm font-semibold text-slate-700">総合リスク評価</span>
+            </div>
+            <span id="overallRiskBadge" class="badge text-xs"></span>
+          </div>
+          <!-- リスクメーター (5段階ドット) -->
+          <div class="flex gap-1.5 mb-3" id="riskDots"></div>
+          <!-- 簡易サマリー -->
+          <div id="riskSummaryItems" class="flex flex-wrap gap-2 text-xs text-slate-500"></div>
+        </div>
+
+        <!-- 個別リスク一覧 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 divide-y divide-slate-100">
+
+          <div class="flex items-start justify-between px-5 py-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">🌊</span>
+              <div>
+                <p class="text-sm font-medium text-slate-700">洪水リスク</p>
+                <p id="floodDetail" class="text-xs text-slate-400 mt-0.5"></p>
+              </div>
+            </div>
+            <span id="floodBadge" class="badge text-xs ml-4 shrink-0"></span>
+          </div>
+
+          <div class="flex items-start justify-between px-5 py-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">⛰️</span>
+              <div>
+                <p class="text-sm font-medium text-slate-700">土砂災害</p>
+                <p id="landslideDetail" class="text-xs text-slate-400 mt-0.5"></p>
+              </div>
+            </div>
+            <span id="landslideBadge" class="badge text-xs ml-4 shrink-0"></span>
+          </div>
+
+          <div class="flex items-start justify-between px-5 py-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">🏚️</span>
+              <div>
+                <p class="text-sm font-medium text-slate-700">地震（想定震度）</p>
+                <p id="earthquakeDetail" class="text-xs text-slate-400 mt-0.5"></p>
+              </div>
+            </div>
+            <span id="earthquakeBadge" class="badge text-xs ml-4 shrink-0"></span>
+          </div>
+
+          <div class="flex items-start justify-between px-5 py-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">💧</span>
+              <div>
+                <p class="text-sm font-medium text-slate-700">液状化リスク</p>
+                <p id="liquefactionDetail" class="text-xs text-slate-400 mt-0.5"></p>
+              </div>
+            </div>
+            <span id="liquefactionBadge" class="badge text-xs ml-4 shrink-0"></span>
+          </div>
+
+          <div class="flex items-start justify-between px-5 py-4">
+            <div class="flex items-center gap-2">
+              <span class="text-lg">🌊</span>
+              <div>
+                <p class="text-sm font-medium text-slate-700">津波リスク</p>
+                <p id="tsunamiDetail" class="text-xs text-slate-400 mt-0.5"></p>
+              </div>
+            </div>
+            <span id="tsunamiBadge" class="badge text-xs ml-4 shrink-0"></span>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- 地盤・地形 -->
+      <div>
+        <h2 class="text-xs font-bold text-slate-400 uppercase tracking-widest mb-3 px-1">地盤・地形</h2>
+        <div class="bg-white rounded-2xl shadow-sm border border-slate-200 divide-y divide-slate-100">
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">標高（海抜）</span>
+            <span id="altitude" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">地形分類</span>
+            <span id="terrain" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+          <div class="flex items-center justify-between px-5 py-4">
+            <span class="text-sm text-slate-600">表層地盤増幅率</span>
+            <span id="amplification" class="text-sm font-semibold text-slate-800"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 免責 -->
+      <div class="bg-slate-100 rounded-xl px-4 py-3 text-xs text-slate-500 leading-relaxed">
+        ※ 表示情報はモックデータです。実際のサービスでは国土交通省 不動産情報ライブラリAPI・国税庁路線価データ・J-SHIS（防災科学技術研究所）・国土交通省ハザードマップポータル等から取得します。
+        実際の建築計画・購入判断には専門家（建築士・不動産会社）へご相談ください。
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // ---- モックデータ ----
+    const MOCK_DATA = {
+      '渋谷': {
+        lat: 35.6580, lng: 139.7016,
+        address: '東京都渋谷区渋谷1-1-1',
+        youto: '商業地域', youseki: '600%', kenpei: '80%', takasa: '指定なし',
+        bouka: '防火地域', nisshin: '対象外', toshi: '市街化区域',
+        koujiPrice: '3,200,000', rosenPrice: '2,560,000', kijoubi: '2025年1月1日',
+        badgeColor: 'bg-red-100 text-red-700',
+        risk: {
+          overall: 'medium',
+          flood:       { level: 'medium', detail: '浸水深 0.5〜1.0m（渋谷川氾濫想定）' },
+          landslide:   { level: 'low',    detail: '土砂災害警戒区域 区域外' },
+          earthquake:  { level: 'high',   detail: '想定震度 6強（南関東地震）' },
+          liquefaction:{ level: 'low',    detail: '液状化の可能性 低い（台地）' },
+          tsunami:     { level: 'low',    detail: '津波浸水想定なし（内陸部）' },
+          altitude: '約 40m', terrain: '台地', amplification: '1.2倍（標準）',
+        },
+      },
+      '六本木': {
+        lat: 35.6605, lng: 139.7292,
+        address: '東京都港区六本木6-10-1',
+        youto: '商業地域', youseki: '800%', kenpei: '80%', takasa: '指定なし',
+        bouka: '防火地域', nisshin: '対象外', toshi: '市街化区域',
+        koujiPrice: '4,100,000', rosenPrice: '3,280,000', kijoubi: '2025年1月1日',
+        badgeColor: 'bg-red-100 text-red-700',
+        risk: {
+          overall: 'medium',
+          flood:       { level: 'low',    detail: '浸水想定区域 区域外' },
+          landslide:   { level: 'low',    detail: '土砂災害警戒区域 区域外' },
+          earthquake:  { level: 'high',   detail: '想定震度 6強（南関東地震）' },
+          liquefaction:{ level: 'low',    detail: '液状化の可能性 低い（台地）' },
+          tsunami:     { level: 'low',    detail: '津波浸水想定なし（内陸部）' },
+          altitude: '約 30m', terrain: '台地', amplification: '1.1倍（良好）',
+        },
+      },
+      '梅田': {
+        lat: 34.7024, lng: 135.4959,
+        address: '大阪府大阪市北区梅田1-1-1',
+        youto: '商業地域', youseki: '1000%', kenpei: '80%', takasa: '指定なし',
+        bouka: '防火地域', nisshin: '対象外', toshi: '市街化区域',
+        koujiPrice: '2,800,000', rosenPrice: '2,240,000', kijoubi: '2025年1月1日',
+        badgeColor: 'bg-red-100 text-red-700',
+        risk: {
+          overall: 'high',
+          flood:       { level: 'high',   detail: '浸水深 2.0〜5.0m（淀川・大川氾濫想定）' },
+          landslide:   { level: 'low',    detail: '土砂災害警戒区域 区域外' },
+          earthquake:  { level: 'high',   detail: '想定震度 6強〜7（上町断層帯地震）' },
+          liquefaction:{ level: 'high',   detail: '液状化の可能性 高い（沖積低地）' },
+          tsunami:     { level: 'medium', detail: '浸水深 0.3〜1.0m（南海トラフ巨大地震）' },
+          altitude: '約 2m', terrain: '沖積低地', amplification: '1.8倍（注意）',
+        },
+      },
+      '名古屋': {
+        lat: 35.1714, lng: 136.8815,
+        address: '愛知県名古屋市中区栄3-1-1',
+        youto: '商業地域', youseki: '800%', kenpei: '80%', takasa: '指定なし',
+        bouka: '防火地域', nisshin: '対象外', toshi: '市街化区域',
+        koujiPrice: '1,950,000', rosenPrice: '1,560,000', kijoubi: '2025年1月1日',
+        badgeColor: 'bg-red-100 text-red-700',
+        risk: {
+          overall: 'high',
+          flood:       { level: 'high',   detail: '浸水深 3.0〜5.0m（庄内川・矢田川氾濫想定）' },
+          landslide:   { level: 'low',    detail: '土砂災害警戒区域 区域外' },
+          earthquake:  { level: 'high',   detail: '想定震度 6強〜7（南海トラフ巨大地震）' },
+          liquefaction:{ level: 'high',   detail: '液状化の可能性 高い（沖積低地）' },
+          tsunami:     { level: 'medium', detail: '浸水深 0.5〜2.0m（南海トラフ巨大地震）' },
+          altitude: '約 3m', terrain: '沖積低地', amplification: '2.0倍（要注意）',
+        },
+      },
+      'default': {
+        lat: 35.6762, lng: 139.6503,
+        youto: '第一種住居地域', youseki: '200%', kenpei: '60%', takasa: '10m',
+        bouka: '準防火地域', nisshin: '適用あり（3時間）', toshi: '市街化区域',
+        koujiPrice: '580,000', rosenPrice: '464,000', kijoubi: '2025年1月1日',
+        badgeColor: 'bg-green-100 text-green-700',
+        risk: {
+          overall: 'low',
+          flood:       { level: 'low',    detail: '浸水想定区域 区域外' },
+          landslide:   { level: 'medium', detail: '土砂災害警戒区域（イエローゾーン）隣接' },
+          earthquake:  { level: 'medium', detail: '想定震度 5強〜6弱' },
+          liquefaction:{ level: 'low',    detail: '液状化の可能性 低い（丘陵地）' },
+          tsunami:     { level: 'low',    detail: '津波浸水想定なし' },
+          altitude: '約 15m', terrain: '丘陵地', amplification: '1.3倍（標準）',
+        },
+      }
+    };
+
+    let map = null;
+    let marker = null;
+
+    function fillSample(addr) {
+      document.getElementById('addressInput').value = addr;
+    }
+
+    function getMockKey(address) {
+      if (address.includes('渋谷')) return '渋谷';
+      if (address.includes('六本木')) return '六本木';
+      if (address.includes('梅田') || address.includes('大阪')) return '梅田';
+      if (address.includes('名古屋') || address.includes('栄')) return '名古屋';
+      return 'default';
+    }
+
+    function search() {
+      const input = document.getElementById('addressInput').value.trim();
+      if (!input) {
+        document.getElementById('addressInput').focus();
+        return;
+      }
+
+      // UI状態リセット
+      document.getElementById('results').classList.add('hidden');
+      document.getElementById('error').classList.add('hidden');
+      document.getElementById('loading').classList.remove('hidden');
+
+      // モック: 1.2秒後に結果表示
+      setTimeout(() => {
+        document.getElementById('loading').classList.add('hidden');
+        showResults(input);
+      }, 1200);
+    }
+
+    const RISK_CONFIG = {
+      low:    { label: '低リスク', badge: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-400', dot: 'bg-emerald-400', dots: 1 },
+      medium: { label: '中リスク', badge: 'bg-amber-100 text-amber-700',   border: 'border-amber-400',   dot: 'bg-amber-400',   dots: 3 },
+      high:   { label: '高リスク', badge: 'bg-red-100 text-red-700',       border: 'border-red-400',     dot: 'bg-red-400',     dots: 5 },
+    };
+
+    function setRiskBadge(id, level) {
+      const el = document.getElementById(id);
+      const cfg = RISK_CONFIG[level];
+      el.textContent = cfg.label;
+      el.className = 'badge text-xs ' + cfg.badge;
+    }
+
+    function renderRiskSection(risk) {
+      const overall = RISK_CONFIG[risk.overall];
+
+      // 総合カードのボーダーカラー
+      document.getElementById('riskSummaryCard').style.borderLeftColor =
+        risk.overall === 'high' ? '#f87171' : risk.overall === 'medium' ? '#fbbf24' : '#34d399';
+
+      // 総合バッジ
+      const ob = document.getElementById('overallRiskBadge');
+      ob.textContent = overall.label;
+      ob.className = 'badge text-xs ' + overall.badge;
+
+      // ドットメーター（5段階）
+      const dotsEl = document.getElementById('riskDots');
+      dotsEl.innerHTML = '';
+      for (let i = 0; i < 5; i++) {
+        const dot = document.createElement('div');
+        const filled = i < overall.dots;
+        dot.className = `w-6 h-2.5 rounded-full ${filled ? overall.dot : 'bg-slate-200'}`;
+        dotsEl.appendChild(dot);
+      }
+
+      // サマリー行
+      const summaryItems = [
+        { label: '洪水', level: risk.flood.level },
+        { label: '地震', level: risk.earthquake.level },
+        { label: '液状化', level: risk.liquefaction.level },
+        { label: '津波', level: risk.tsunami.level },
+        { label: '土砂', level: risk.landslide.level },
+      ];
+      const summaryEl = document.getElementById('riskSummaryItems');
+      summaryEl.innerHTML = summaryItems.map(item => {
+        const cfg = RISK_CONFIG[item.level];
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full ${cfg.badge}">
+          <span class="w-1.5 h-1.5 rounded-full ${cfg.dot}"></span>${item.label}
+        </span>`;
+      }).join('');
+
+      // 個別リスク
+      setRiskBadge('floodBadge',       risk.flood.level);
+      setRiskBadge('landslideBadge',   risk.landslide.level);
+      setRiskBadge('earthquakeBadge',  risk.earthquake.level);
+      setRiskBadge('liquefactionBadge',risk.liquefaction.level);
+      setRiskBadge('tsunamiBadge',     risk.tsunami.level);
+
+      document.getElementById('floodDetail').textContent       = risk.flood.detail;
+      document.getElementById('landslideDetail').textContent   = risk.landslide.detail;
+      document.getElementById('earthquakeDetail').textContent  = risk.earthquake.detail;
+      document.getElementById('liquefactionDetail').textContent= risk.liquefaction.detail;
+      document.getElementById('tsunamiDetail').textContent     = risk.tsunami.detail;
+
+      // 地盤・地形
+      document.getElementById('altitude').textContent      = risk.altitude;
+      document.getElementById('terrain').textContent       = risk.terrain;
+      document.getElementById('amplification').textContent = risk.amplification;
+    }
+
+    function showResults(inputAddress) {
+      const key = getMockKey(inputAddress);
+      const d = MOCK_DATA[key];
+      const displayAddress = d.address || inputAddress;
+
+      // テキスト更新
+      document.getElementById('resultAddress').textContent = displayAddress;
+      document.getElementById('youtoChiiki').textContent = d.youto;
+      document.getElementById('yousekiRitsu').textContent = d.youseki;
+      document.getElementById('kenpeiRitsu').textContent = d.kenpei;
+      document.getElementById('takasaSeigen').textContent = d.takasa;
+      document.getElementById('bouka').textContent = d.bouka;
+      document.getElementById('nisshin').textContent = d.nisshin;
+      document.getElementById('toshi').textContent = d.toshi;
+      document.getElementById('koujiPrice').textContent = d.koujiPrice;
+      document.getElementById('rosenPrice').textContent = d.rosenPrice;
+      document.getElementById('kijoubi').textContent = d.kijoubi;
+
+      // 災害リスク描画
+      renderRiskSection(d.risk);
+
+      const badge = document.getElementById('zoneBadge');
+      badge.textContent = d.youto;
+      badge.className = 'badge text-xs ' + d.badgeColor;
+
+      // 結果パネル表示
+      const resultsEl = document.getElementById('results');
+      resultsEl.classList.remove('hidden');
+
+      // 地図初期化 or 更新
+      setTimeout(() => {
+        if (!map) {
+          map = L.map('map').setView([d.lat, d.lng], 16);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+          }).addTo(map);
+        } else {
+          map.setView([d.lat, d.lng], 16);
+          if (marker) map.removeLayer(marker);
+        }
+
+        const icon = L.divIcon({
+          className: '',
+          html: `<div style="background:#2563eb;width:16px;height:16px;border-radius:50%;border:3px solid white;box-shadow:0 2px 8px rgba(37,99,235,0.5)"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        marker = L.marker([d.lat, d.lng], { icon }).addTo(map)
+          .bindPopup(`<b>${displayAddress}</b><br>${d.youto}`)
+          .openPopup();
+
+        map.invalidateSize();
+      }, 100);
+
+      // スクロール
+      resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  </script>
+</body>
+</html>

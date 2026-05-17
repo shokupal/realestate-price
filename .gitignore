@@ -1,0 +1,22 @@
+# 環境変数・APIキー（絶対にコミットしない）
+.env
+.env.local
+.env*.local
+
+# Node.js（Phase 2以降）
+node_modules/
+.next/
+out/
+dist/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# エディタ
+.vscode/settings.json
+.idea/
+
+# ログ
+*.log
